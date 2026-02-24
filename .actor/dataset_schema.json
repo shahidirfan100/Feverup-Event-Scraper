@@ -1,0 +1,68 @@
+{
+  "actorSpecification": 1,
+  "fields": {},
+  "views": {
+    "overview": {
+      "title": "Overview",
+      "transformation": {
+        "fields": [
+          "id",
+          "title",
+          "venue",
+          "first_active_session_date",
+          "last_active_session_date",
+          "price_amount",
+          "price_currency",
+          "rating_average",
+          "rating_count",
+          "url"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "id": {
+            "label": "ID",
+            "format": "number"
+          },
+          "title": {
+            "label": "Title",
+            "format": "text"
+          },
+          "venue": {
+            "label": "Venue",
+            "format": "text"
+          },
+          "first_active_session_date": {
+            "label": "First session",
+            "format": "date"
+          },
+          "last_active_session_date": {
+            "label": "Last session",
+            "format": "date"
+          },
+          "price_amount": {
+            "label": "Price",
+            "format": "currency"
+          },
+          "price_currency": {
+            "label": "Currency",
+            "format": "text"
+          },
+          "rating_average": {
+            "label": "Rating",
+            "format": "number"
+          },
+          "rating_count": {
+            "label": "Ratings",
+            "format": "number"
+          },
+          "url": {
+            "label": "URL",
+            "format": "link"
+          }
+        }
+      }
+    }
+  }
+}
