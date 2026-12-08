@@ -1,16 +1,17 @@
 import { Actor, log } from 'apify';
 import { load as cheerioLoad } from 'cheerio';
-import { gotScraping } from 'got-scraping';
 
-await Actor.init();
+import { createClient, requestJson } from './http.js';
 
 const DEFAULT_START_URL = 'https://feverup.com/en/new-york/theater-comedy-shows';
-const DEFAULT_CLIENT_VERSION = 'w.2.13';
 const API_BASE_URL = 'https://feverup.com/api';
 const ASSETS_BASE_URL = 'https://assets-api.feverup.com';
+const DETAIL_CONCURRENCY = 8;
 
-function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+function toId(value) {
+    if (typeof value === 'number') return value;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
 }
 
 function toPositiveInt(value, fallback) {
@@ -60,38 +61,26 @@ function parseCategoryPageUrl(rawUrl) {
     }
 }
 
-function parseCityAndCategory(url) {
-    const parsed = parseCategoryPageUrl(url);
-    return {
-        city_slug: parsed?.citySlug || null,
-        category_slug: parsed?.wpfSlug || null,
-    };
-}
-
 function flattenWpfs(wpfs) {
     const out = [];
     const stack = Array.isArray(wpfs) ? [...wpfs] : [];
-
     while (stack.length) {
         const item = stack.pop();
         if (!item || typeof item !== 'object') continue;
         out.push(item);
-        if (Array.isArray(item.children) && item.children.length) {
-            stack.push(...item.children);
-        }
+        if (Array.isArray(item.children) && item.children.length) stack.push(...item.children);
     }
-
     return out;
 }
 
 function findWpfBySlug(wpfs, language, wpfSlug) {
-    const all = flattenWpfs(wpfs);
-    return all.find((item) => {
-        if (!item || typeof item !== 'object') return false;
-        if (item.slug === wpfSlug) return true;
-        const translated = item.slug_translations?.[language]?.wpf;
-        return translated === wpfSlug;
-    }) || null;
+    return (
+        flattenWpfs(wpfs).find((item) => {
+            if (!item || typeof item !== 'object') return false;
+            if (item.slug === wpfSlug) return true;
+            return item.slug_translations?.[language]?.wpf === wpfSlug;
+        }) || null
+    );
 }
 
 function findSortingType(skeletonResponse) {
@@ -101,34 +90,29 @@ function findSortingType(skeletonResponse) {
     return selected?.value || 'relevance';
 }
 
-function extractSkeletonPlanGrid(skeletonResponse) {
-    if (!Array.isArray(skeletonResponse?.skeleton)) return null;
-    return skeletonResponse.skeleton.find((item) => item?.type === 'plan_grid' && item?.content) || null;
+function extractSkeletonPlans(skeletonResponse) {
+    const grid = Array.isArray(skeletonResponse?.skeleton)
+        ? skeletonResponse.skeleton.find((item) => item?.type === 'plan_grid' && item?.content)
+        : null;
+    return Array.isArray(grid?.content?.plans) ? grid.content.plans : [];
 }
 
-function extractPlansFromSkeleton(skeletonResponse) {
-    const planGrid = extractSkeletonPlanGrid(skeletonResponse);
-    return Array.isArray(planGrid?.content?.plans) ? planGrid.content.plans : [];
-}
-
-function planToListing(plan, sourceUrl) {
-    const { city_slug, category_slug } = parseCityAndCategory(sourceUrl);
+function planToListing(plan, citySlug, categorySlug, sourceUrl) {
     const priceInfo = plan?.price_info || null;
     const ratingInfo = plan?.rating || null;
     const locationInfo = plan?.location || null;
     const extraInfo = plan?.extra || null;
-
-    const idNum = typeof plan?.id === 'number' ? plan.id : (Number.isFinite(+plan?.id) ? +plan.id : null);
-    const url = buildEventUrlFromId(idNum);
+    const idNum = toId(plan?.id);
 
     return {
         id: idNum,
         title: plan?.name ?? null,
         venue: locationInfo?.name ?? null,
         venue_type: locationInfo?.type ?? null,
-        has_multiple_venues: typeof locationInfo?.has_multiple_venues === 'boolean' ? locationInfo.has_multiple_venues : null,
-        city_slug,
-        category_slug,
+        has_multiple_venues:
+            typeof locationInfo?.has_multiple_venues === 'boolean' ? locationInfo.has_multiple_venues : null,
+        city_slug: citySlug,
+        category_slug: categorySlug,
         first_active_session_date: plan?.first_active_session_date ?? null,
         last_active_session_date: plan?.last_active_session_date ?? null,
         price_amount: priceInfo && !priceInfo.hide && priceInfo.amount != null ? priceInfo.amount : null,
@@ -141,19 +125,17 @@ function planToListing(plan, sourceUrl) {
         translation_languages: Array.isArray(plan?.translation_languages) ? plan.translation_languages : null,
         is_timeless: typeof extraInfo?.timeless === 'boolean' ? extraInfo.timeless : null,
         urgency: typeof extraInfo?.urgency === 'boolean' ? extraInfo.urgency : null,
-        url,
+        url: buildEventUrlFromId(idNum),
         source_url: sourceUrl,
     };
 }
 
 function detailToOutput(detail, fallbackDetailUrl) {
-    const places = Array.isArray(detail?.places) ? detail.places : [];
-    const firstPlace = places[0] || null;
+    const firstPlace = Array.isArray(detail?.places) ? detail.places[0] : null;
     const detailUrl = buildEventUrlFromId(detail?.id) || fallbackDetailUrl || null;
 
     return {
         detail_title: detail?.name ?? null,
-        description: detail?.description ?? null,
         description_text: cleanText(detail?.description),
         detail_venue: firstPlace?.name ?? null,
         address: firstPlace?.address ?? null,
@@ -171,129 +153,74 @@ function detailToOutput(detail, fallbackDetailUrl) {
     };
 }
 
-function buildApiHeaders(locale) {
-    return {
-        Accept: 'application/json, text/plain, */*',
-        'Accept-Language': locale || 'en-US',
-        'X-Platform': 'web',
-        'X-Client-Version': DEFAULT_CLIENT_VERSION,
-    };
+async function mapLimit(items, limit, fn) {
+    const out = new Array(items.length);
+    let next = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        for (let i = next++; i < items.length; i = next++) {
+            out[i] = await fn(items[i]);
+        }
+    });
+    await Promise.all(workers);
+    return out;
 }
 
-async function requestJson({
-    url,
-    searchParams,
-    headers,
-    proxyConfiguration,
-    method = 'GET',
-    json,
-    maxRetries = 3,
-}) {
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-        let proxyUrl;
-        if (proxyConfiguration) proxyUrl = await proxyConfiguration.newUrl();
+async function collectCandidates({ client, parsed, cityCode, wpfId, resultsWanted, maxPages }) {
+    const skeleton = await requestJson(client, `${API_BASE_URL}/4.4/category/skeleton/`, {
+        params: {
+            wpf_id: wpfId,
+            city_code: cityCode,
+            plan_grid_max_elements: '48',
+            highlight_plan_id: parsed.highlight,
+            seasonal_highlights_wpf_id: parsed.seasonalHighlightId,
+            wpfVariant: parsed.wpfVariant,
+        },
+    });
 
-        try {
-            const response = await gotScraping({
-                url,
-                method,
-                searchParams,
-                json,
-                headers,
-                responseType: 'json',
-                throwHttpErrors: false,
-                retry: { limit: 0 },
-                proxyUrl,
-                timeout: { request: 60_000 },
+    const plans = [];
+    const seen = new Set();
+    const addPlans = (list) => {
+        let added = 0;
+        for (const plan of list) {
+            const id = toId(plan?.id);
+            if (id == null || seen.has(id)) continue;
+            seen.add(id);
+            plans.push(plan);
+            added++;
+        }
+        return added;
+    };
+
+    addPlans(extractSkeletonPlans(skeleton));
+    if (plans.length < resultsWanted) {
+        let trackerId = skeleton?.recommendation_tracker_id || null;
+        const sortingType = findSortingType(skeleton);
+        let page = 2;
+        let fetched = 1;
+
+        while (plans.length < resultsWanted && fetched < maxPages && trackerId) {
+            const pageData = await requestJson(client, `${API_BASE_URL}/4.4/category/plan_grid/`, {
+                params: {
+                    wpf_id: wpfId,
+                    city_code: cityCode,
+                    page,
+                    items_per_page: 20,
+                    sorting_type: sortingType,
+                    recommendation_tracker_id: trackerId,
+                },
             });
+            trackerId = pageData?.recommendation_tracker_id || trackerId;
+            const batch = Array.isArray(pageData?.results) ? pageData.results : [];
+            const added = addPlans(batch);
+            fetched++;
 
-            const status = response?.statusCode || 0;
-            if (status >= 200 && status < 300) return response.body;
-
-            const body = response?.body;
-            const message = typeof body === 'object' && body
-                ? (body.message || JSON.stringify(body).slice(0, 240))
-                : String(body || '').slice(0, 240);
-            throw new Error(`HTTP ${status} ${message}`.trim());
-        } catch (err) {
-            if (attempt === maxRetries) throw err;
-            await sleep(300 * attempt);
+            const nextPage = Number.isFinite(+pageData?.next_page) ? +pageData.next_page : null;
+            if (!added || !nextPage) break;
+            page = nextPage;
         }
     }
-    throw new Error('Unreachable retry state');
-}
 
-async function fetchCityInfo({ language, citySlug, headers, proxyConfiguration }) {
-    const url = `${ASSETS_BASE_URL}/cities/${language}/${citySlug}/city-info.json`;
-    return requestJson({ url, headers, proxyConfiguration });
-}
-
-async function fetchWpfs({ language, citySlug, headers, proxyConfiguration }) {
-    const url = `${ASSETS_BASE_URL}/cities/${language}/${citySlug}/wpfs.json`;
-    const data = await requestJson({ url, headers, proxyConfiguration });
-    if (Array.isArray(data)) return data;
-    if (Array.isArray(data?.wpfs)) return data.wpfs;
-    if (Array.isArray(data?.hierarchical)) return data.hierarchical;
-    return [];
-}
-
-async function fetchCategorySkeleton({
-    cityCode,
-    wpfId,
-    highlight,
-    seasonalHighlightId,
-    wpfVariant,
-    headers,
-    proxyConfiguration,
-}) {
-    const searchParams = {
-        wpf_id: String(wpfId),
-        city_code: cityCode,
-        plan_grid_max_elements: '48',
-    };
-    if (highlight) searchParams.highlight_plan_id = highlight;
-    if (seasonalHighlightId) searchParams.seasonal_highlights_wpf_id = seasonalHighlightId;
-    if (wpfVariant) searchParams.wpfVariant = wpfVariant;
-
-    return requestJson({
-        url: `${API_BASE_URL}/4.4/category/skeleton/`,
-        searchParams,
-        headers,
-        proxyConfiguration,
-    });
-}
-
-async function fetchCategoryPlanGridPage({
-    cityCode,
-    wpfId,
-    page,
-    recommendationTrackerId,
-    sortingType,
-    headers,
-    proxyConfiguration,
-}) {
-    return requestJson({
-        url: `${API_BASE_URL}/4.4/category/plan_grid/`,
-        searchParams: {
-            wpf_id: String(wpfId),
-            city_code: cityCode,
-            page: String(page),
-            items_per_page: '20',
-            sorting_type: sortingType,
-            recommendation_tracker_id: recommendationTrackerId,
-        },
-        headers,
-        proxyConfiguration,
-    });
-}
-
-async function fetchPlanDetail({ planId, headers, proxyConfiguration }) {
-    return requestJson({
-        url: `${API_BASE_URL}/4.4/plans/${planId}/`,
-        searchParams: { source: 'fever' },
-        headers,
-        proxyConfiguration,
-    });
+    return plans;
 }
 
 async function main() {
@@ -308,136 +235,85 @@ async function main() {
 
     const resultsWanted = toPositiveInt(resultsWantedRaw, 20);
     const maxPages = toPositiveInt(maxPagesRaw, 10);
+    const startedAt = Date.now();
 
-    const initial = [startUrl || DEFAULT_START_URL];
-
-    const proxyConf = proxyConfiguration ? await Actor.createProxyConfiguration({ ...proxyConfiguration }) : undefined;
-
-    const seenIds = new Set();
-    let saved = 0;
-
-    for (const sourceUrl of initial) {
-        if (saved >= resultsWanted) break;
-
-        const parsed = parseCategoryPageUrl(sourceUrl);
-        if (!parsed) {
-            log.warning(`Skipping invalid category URL: ${sourceUrl}`);
-            continue;
-        }
-
-        try {
-            const bootstrapHeaders = buildApiHeaders('en-US');
-            const cityInfo = await fetchCityInfo({
-                language: parsed.language,
-                citySlug: parsed.citySlug,
-                headers: bootstrapHeaders,
-                proxyConfiguration: proxyConf,
-            });
-
-            const locale = cityInfo?.locale || 'en-US';
-            const cityCode = cityInfo?.code;
-            if (!cityCode) {
-                log.warning(`Skipping ${sourceUrl}: city code not found`);
-                continue;
-            }
-
-            const headers = buildApiHeaders(locale);
-            const wpfs = await fetchWpfs({
-                language: parsed.language,
-                citySlug: parsed.citySlug,
-                headers,
-                proxyConfiguration: proxyConf,
-            });
-
-            const wpf = findWpfBySlug(wpfs, parsed.language, parsed.wpfSlug);
-            if (!wpf?.id) {
-                log.warning(`Skipping ${sourceUrl}: category slug "${parsed.wpfSlug}" not found in city wpfs`);
-                continue;
-            }
-
-            const skeleton = await fetchCategorySkeleton({
-                cityCode,
-                wpfId: wpf.id,
-                highlight: parsed.highlight,
-                seasonalHighlightId: parsed.seasonalHighlightId,
-                wpfVariant: parsed.wpfVariant,
-                headers,
-                proxyConfiguration: proxyConf,
-            });
-
-            const sortingType = findSortingType(skeleton);
-            const planGrid = extractSkeletonPlanGrid(skeleton);
-            const hasMultiplePages = Boolean(planGrid?.content?.has_multiple_pages);
-            let recommendationTrackerId = skeleton?.recommendation_tracker_id || null;
-
-            const processPlans = async (plans) => {
-                for (const plan of plans) {
-                    if (saved >= resultsWanted) break;
-
-                    const id = typeof plan?.id === 'number' ? plan.id : (Number.isFinite(+plan?.id) ? +plan.id : null);
-                    if (id == null || seenIds.has(id)) continue;
-                    seenIds.add(id);
-
-                    const listing = planToListing(plan, parsed.url);
-                    let detail = null;
-
-                    if (collectDetails && listing.id != null) {
-                        try {
-                            const detailResponse = await fetchPlanDetail({
-                                planId: listing.id,
-                                headers,
-                                proxyConfiguration: proxyConf,
-                            });
-                            detail = detailToOutput(detailResponse, listing.url);
-                        } catch (err) {
-                            log.warning(`Detail fetch failed for ${listing.id}: ${err.message}`);
-                        }
-                    }
-
-                    await Actor.pushData({
-                        ...listing,
-                        ...(detail || {}),
-                        scraped_at: new Date().toISOString(),
-                    });
-                    saved++;
-                }
-            };
-
-            await processPlans(extractPlansFromSkeleton(skeleton));
-
-            if (saved >= resultsWanted) break;
-
-            if (hasMultiplePages && recommendationTrackerId) {
-                let page = 2;
-                while (saved < resultsWanted && page <= maxPages) {
-                    const pageData = await fetchCategoryPlanGridPage({
-                        cityCode,
-                        wpfId: wpf.id,
-                        page,
-                        recommendationTrackerId,
-                        sortingType,
-                        headers,
-                        proxyConfiguration: proxyConf,
-                    });
-
-                    recommendationTrackerId = pageData?.recommendation_tracker_id || recommendationTrackerId;
-                    await processPlans(Array.isArray(pageData?.results) ? pageData.results : []);
-
-                    const nextPage = Number.isFinite(+pageData?.next_page) ? +pageData.next_page : null;
-                    if (!nextPage) break;
-                    page = nextPage;
-                }
-            }
-        } catch (err) {
-            log.error(`Failed source URL ${sourceUrl}: ${err.message}`);
-        }
+    const parsed = parseCategoryPageUrl(startUrl || DEFAULT_START_URL);
+    if (!parsed) {
+        throw new Error(`Invalid category URL: ${startUrl}. Expected /language/city/category.`);
     }
 
-    log.info(`Finished. Saved ${saved} items`);
+    let proxyUrl;
+    if (proxyConfiguration) {
+        const proxyConf = await Actor.createProxyConfiguration({ ...proxyConfiguration });
+        proxyUrl = proxyConf ? await proxyConf.newUrl() : undefined;
+    }
+
+    const client = createClient(proxyUrl);
+
+    const [cityInfo, wpfs] = await Promise.all([
+        requestJson(client, `${ASSETS_BASE_URL}/cities/${parsed.language}/${parsed.citySlug}/city-info.json`),
+        requestJson(client, `${ASSETS_BASE_URL}/cities/${parsed.language}/${parsed.citySlug}/wpfs.json`),
+    ]);
+
+    const cityCode = cityInfo?.code;
+    if (!cityCode) throw new Error(`City code not found for ${parsed.citySlug}`);
+
+    const wpfList = Array.isArray(wpfs) ? wpfs : wpfs?.wpfs || wpfs?.hierarchical || [];
+    const wpf = findWpfBySlug(wpfList, parsed.language, parsed.wpfSlug);
+    if (!wpf?.id) throw new Error(`Category "${parsed.wpfSlug}" not found for ${parsed.citySlug}`);
+
+    const plans = await collectCandidates({
+        client,
+        parsed,
+        cityCode,
+        wpfId: wpf.id,
+        resultsWanted,
+        maxPages,
+    });
+
+    const seen = new Set();
+    const listings = [];
+    for (const plan of plans) {
+        const listing = planToListing(plan, parsed.citySlug, parsed.wpfSlug, parsed.url);
+        if (listing.id == null || seen.has(listing.id)) continue;
+        seen.add(listing.id);
+        listings.push(listing);
+        if (listings.length >= resultsWanted) break;
+    }
+
+    const details = collectDetails
+        ? await mapLimit(listings, DETAIL_CONCURRENCY, async (listing) => {
+              try {
+                  const detail = await requestJson(client, `${API_BASE_URL}/4.4/plans/${listing.id}/`, {
+                      params: { source: 'fever' },
+                  });
+                  return detailToOutput(detail, listing.url);
+              } catch (err) {
+                  log.warning(`Detail fetch failed for ${listing.id}: ${err.message}`);
+                  return {};
+              }
+          })
+        : listings.map(() => ({}));
+
+    const items = listings.map((listing, i) => ({
+        ...listing,
+        ...details[i],
+        scraped_at: new Date().toISOString(),
+    }));
+
+    if (items.length) await Actor.pushData(items);
+
+    log.info(`Saved ${items.length} events in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
 }
 
+let exitCode = 0;
 try {
+    await Actor.init();
     await main();
+} catch (err) {
+    log.exception(err, 'Actor run failed');
+    exitCode = 1;
 } finally {
-    await Actor.exit();
+    await Actor.exit({ exitCode });
 }
+if (exitCode) process.exit(exitCode);

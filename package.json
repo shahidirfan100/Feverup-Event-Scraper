@@ -1,22 +1,27 @@
 {
-  "name": "feverup-event-scraper",
-  "version": "1.0",
-  "description": "Scrape event listings from Feverup category pages and (optionally) enrich them from event detail pages.",
-  "type": "module",
-  "dependencies": {
-    "apify": "^3.6.0",
-    "crawlee": "^3.16.0",
-    "cheerio": "^1.2.0",
-    "got-scraping": "^4.2.1"
+    "name": "feverup-event-scraper",
+    "version": "1.0",
+    "description": "Scrape event listings from Feverup category pages and (optionally) enrich them from event detail pages.",
+    "type": "module",
+    "dependencies": {
+        "apify": "^3.6.0",
+        "cheerio": "^1.2.0",
+        "impit": "^0.14.9"
     },
-  "scripts": {
-    "start": "node src/main.js",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "lint": "eslint",
-    "lint:fix": "eslint --fix",
-    "test": "echo \"Error: oops, the Actor has no tests yet, sad!\" && exit 1"
-  },
-  "author": "Shahid Irfan",
-  "license": "ISC"
+    "scripts": {
+        "start": "node src/main.js",
+        "format": "prettier --write .",
+        "format:check": "prettier --check .",
+        "lint": "eslint",
+        "lint:fix": "eslint --fix",
+        "test": "node --test retry.test.mjs && node check.mjs"
+    },
+    "author": "Shahid Irfan",
+    "license": "ISC",
+    "devDependencies": {
+        "@apify/eslint-config": "^2.0.6",
+        "eslint": "^9.39.5",
+        "eslint-config-prettier": "^10.1.9",
+        "prettier": "^3.10.2"
+    }
 }

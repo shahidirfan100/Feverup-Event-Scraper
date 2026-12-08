@@ -1,154 +1,195 @@
-# Feverup Event Scraper
+## What does Feverup Event Scraper do?
 
-Extract event listings and detailed event information from Feverup category pages in a structured, ready-to-use dataset. Collect titles, pricing, venue details, dates, ratings, and direct event links for research, analysis, and monitoring workflows.
+Collects event listings from any Feverup category page and turns them into a clean dataset. Give it a category URL such as a city theater page, and it returns event titles, venues, dates, prices, ratings, images and direct event links. Enable detail collection to add the full plain-text description and venue address.
 
-## Features
+## Why use Feverup Event Scraper?
 
-- **Category extraction** - Collects events from a Feverup category URL.
-- **Detailed enrichment** - Optionally includes extended event details for each listing.
-- **Clean structured output** - Returns normalized fields suitable for spreadsheets, BI tools, and automations.
-- **Configurable limits** - Control result count and pagination depth.
-- **Proxy-ready runs** - Supports Apify proxy configuration for reliable larger runs.
+- Works from a single category URL, no manual browsing.
+- Returns structured fields ready for Sheets, Airtable, BI tools or automations.
+- Optional detail enrichment adds descriptions and venue coordinates.
+- Detail requests run in parallel, so runs finish quickly.
+- Respects result and page limits so you control cost and volume.
 
-## Use Cases
+## What data can you extract?
 
-### Event Market Research
-Track what event categories are active in a city and compare titles, venues, and availability windows. Build snapshots to spot demand patterns over time.
+| Field                        | Type    | Description                                       |
+| ---------------------------- | ------- | ------------------------------------------------- |
+| `id`                         | Number  | Event identifier.                                 |
+| `title`                      | String  | Event title.                                      |
+| `venue`                      | String  | Main venue name.                                  |
+| `venue_type`                 | String  | Venue type reported by the source.                |
+| `has_multiple_venues`        | Boolean | Whether the event runs at more than one venue.    |
+| `city_slug`                  | String  | City slug taken from the category URL.            |
+| `category_slug`              | String  | Category slug taken from the category URL.        |
+| `first_active_session_date`  | String  | Earliest available session date.                  |
+| `last_active_session_date`   | String  | Latest available session date.                    |
+| `price_amount`               | Number  | Displayed price value.                            |
+| `price_currency`             | String  | Displayed currency code.                          |
+| `price_type`                 | String  | Price format, for example `from` or `single`.     |
+| `price_strikethrough_amount` | Number  | Original price when a discount is shown.          |
+| `rating_average`             | Number  | Average rating.                                   |
+| `rating_count`               | Number  | Number of ratings.                                |
+| `cover_image`                | String  | Cover image URL.                                  |
+| `translation_languages`      | Array   | Languages the listing is available in.            |
+| `is_timeless`                | Boolean | Whether the event has no fixed date.              |
+| `urgency`                    | Boolean | Whether the listing is marked urgent.             |
+| `url`                        | String  | Direct event URL.                                 |
+| `source_url`                 | String  | Category URL used for the run.                    |
+| `detail_title`               | String  | Title from the detail page.                       |
+| `description_text`           | String  | Plain-text event description with markup removed. |
+| `detail_venue`               | String  | Venue name from the detail page.                  |
+| `address`                    | String  | Venue address.                                    |
+| `latitude`                   | Number  | Venue latitude.                                   |
+| `longitude`                  | Number  | Venue longitude.                                  |
+| `start_date`                 | String  | First session date from the detail page.          |
+| `end_date`                   | String  | Last session date from the detail page.           |
+| `offer_price`                | Number  | Price from the detail page.                       |
+| `offer_currency`             | String  | Currency from the detail page.                    |
+| `offer_url`                  | String  | Booking URL from the detail page.                 |
+| `aggregate_rating_value`     | Number  | Rating value from the detail page.                |
+| `aggregate_rating_count`     | Number  | Rating count from the detail page.                |
+| `og_image`                   | String  | Primary gallery image.                            |
+| `detail_url`                 | String  | Event detail URL.                                 |
+| `scraped_at`                 | String  | ISO timestamp when the item was collected.        |
 
-### Competitive Monitoring
-Monitor pricing, ratings, and catalog changes for specific categories. Use recurring runs to detect newly added or removed events.
+Detail fields are present only when `collectDetails` is enabled.
 
-### Content and Editorial Planning
-Gather event metadata to support city guides, event roundups, and recommendation content. Keep publishing pipelines fed with fresh data.
+## How to use Feverup Event Scraper
 
-### Data Enrichment Pipelines
-Use collected event URLs and IDs to enrich internal datasets. Combine with CRM, analytics, or campaign data for deeper insights.
+| Parameter            | Type    | Required | Default                                                | Description                                                 |
+| -------------------- | ------- | -------- | ------------------------------------------------------ | ----------------------------------------------------------- |
+| `startUrl`           | String  | No       | `https://feverup.com/en/new-york/theater-comedy-shows` | Feverup category URL in the form `/language/city/category`. |
+| `results_wanted`     | Integer | No       | `20`                                                   | Maximum number of events to save.                           |
+| `max_pages`          | Integer | No       | `10`                                                   | Maximum number of result pages to scan.                     |
+| `collectDetails`     | Boolean | No       | `true`                                                 | Add description, address and coordinates for each event.    |
+| `proxyConfiguration` | Object  | No       | Apify Proxy                                            | Proxy settings used for the run.                            |
 
-## Input Parameters
-
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `startUrl` | String | No | `https://feverup.com/en/new-york/theater-comedy-shows` | Feverup category URL to scrape. |
-| `results_wanted` | Integer | No | `20` | Maximum number of events to save. |
-| `max_pages` | Integer | No | `10` | Maximum pages to scan for additional events. |
-| `collectDetails` | Boolean | No | `true` | Include extended event details when available. |
-| `proxyConfiguration` | Object | No | `{"useApifyProxy": true}` | Proxy settings for improved reliability. |
-
-## Output Data
-
-Each dataset item can include:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `id` | Number | Event identifier. |
-| `title` | String | Event title. |
-| `venue` | String | Main venue name. |
-| `city_slug` | String | City slug from the category URL. |
-| `category_slug` | String | Category slug from the category URL. |
-| `first_active_session_date` | String | Earliest available session date. |
-| `last_active_session_date` | String | Latest available session date. |
-| `price_amount` | Number | Displayed price value. |
-| `price_currency` | String | Displayed currency code. |
-| `price_type` | String | Price format indicator (for example, `from`, `single`). |
-| `rating_average` | Number | Average rating value. |
-| `rating_count` | Number | Number of ratings. |
-| `url` | String | Direct event URL. |
-| `description_text` | String | Plain-text event description. |
-| `detail_venue` | String | Venue name from detailed data. |
-| `address` | String | Venue address. |
-| `latitude` | Number | Venue latitude. |
-| `longitude` | Number | Venue longitude. |
-| `scraped_at` | String | ISO timestamp when the item was collected. |
-
-## Usage Examples
-
-### Basic Extraction
-
-```json
-{
-  "startUrl": "https://feverup.com/en/new-york/theater-comedy-shows"
-}
-```
-
-### Limit Results for Quick Checks
+### Collect the default category
 
 ```json
 {
-  "startUrl": "https://feverup.com/en/new-york/theater-comedy-shows",
-  "results_wanted": 30,
-  "collectDetails": false
+    "startUrl": "https://feverup.com/en/new-york/theater-comedy-shows",
+    "results_wanted": 20
 }
 ```
 
-### Deeper Collection with Details
+### Get a fast list without detail enrichment
 
 ```json
 {
-  "startUrl": "https://feverup.com/en/new-york/theater-comedy-shows",
-  "results_wanted": 120,
-  "max_pages": 10,
-  "collectDetails": true,
-  "proxyConfiguration": {
-    "useApifyProxy": true,
-    "apifyProxyGroups": ["RESIDENTIAL"]
-  }
+    "startUrl": "https://feverup.com/en/new-york/theater-comedy-shows",
+    "results_wanted": 50,
+    "collectDetails": false
 }
 ```
 
-## Sample Output
+### Collect a larger set with full details
 
 ```json
 {
-  "id": 335503,
-  "title": "Wicked on Broadway",
-  "venue": "Gershwin Theatre NYC",
-  "city_slug": "new-york",
-  "category_slug": "theater-comedy-shows",
-  "first_active_session_date": "2026-02-24T19:00:00-05:00",
-  "last_active_session_date": "2026-04-21T19:00:00-04:00",
-  "price_amount": 276.5,
-  "price_currency": "USD",
-  "rating_average": 5,
-  "rating_count": 14,
-  "url": "https://feverup.com/m/335503",
-  "detail_venue": "Gershwin Theatre NYC",
-  "address": "222 West 51st Street, 10019",
-  "latitude": 40.762432,
-  "longitude": -73.985121,
-  "scraped_at": "2026-02-24T14:28:39.040Z"
+    "startUrl": "https://feverup.com/en/london/concerts-festivals",
+    "results_wanted": 120,
+    "max_pages": 10,
+    "collectDetails": true,
+    "proxyConfiguration": {
+        "useApifyProxy": true,
+        "apifyProxyGroups": ["RESIDENTIAL"]
+    }
 }
 ```
 
-## Tips for Best Results
+### Run a different city and category
 
-### Choose Valid Category URLs
-- Use Feverup category pages in the format `/language/city/category`.
-- Start with a known working city/category pair before scaling.
+```json
+{
+    "startUrl": "https://feverup.com/es/madrid/teatro-comedia-espectaculos",
+    "results_wanted": 40,
+    "collectDetails": true
+}
+```
 
-### Tune Limits to Your Goal
-- Use `results_wanted: 20-50` for quick tests.
-- Increase `results_wanted` and `max_pages` for broader collection.
+## Sample output
 
-### Use Proxy for Larger Runs
-- Enable Apify proxy when collecting many items or running frequently.
-- Residential proxy groups can improve consistency on longer runs.
+```json
+{
+    "id": 335256,
+    "title": "The Great Gatsby",
+    "venue": "Broadway Theatre",
+    "venue_type": "venue",
+    "has_multiple_venues": false,
+    "city_slug": "new-york",
+    "category_slug": "theater-comedy-shows",
+    "first_active_session_date": "2026-12-09T19:00:00-05:00",
+    "last_active_session_date": "2027-04-30T19:00:00-04:00",
+    "price_amount": 67.5,
+    "price_currency": "USD",
+    "price_type": "from",
+    "price_strikethrough_amount": null,
+    "rating_average": 4.41,
+    "rating_count": 17,
+    "cover_image": "https://applications-media.feverup.com/image/upload/f_auto,w_720,h_720/fever2/plan/photo/04678666-0696-11f0-9a3b-1a982b82eb77",
+    "translation_languages": ["de", "en", "es", "fr", "it"],
+    "is_timeless": false,
+    "urgency": false,
+    "url": "https://feverup.com/m/335256",
+    "source_url": "https://feverup.com/en/new-york/theater-comedy-shows",
+    "detail_title": "The Great Gatsby",
+    "description_text": "📱 Smartphone tickets ⚡ Instant access to your tickets Dive into the glitz and glamour of the 1920s with a stunning new musical adaptation of F. Scott Fitzgerald's The Great Gatsby...",
+    "detail_venue": "Broadway Theatre",
+    "address": "1681 Broadway, New York, 10019",
+    "latitude": 40.7632484,
+    "longitude": -73.9831387,
+    "start_date": "2026-12-09T19:00:00-05:00",
+    "end_date": "2027-04-30T19:00:00-04:00",
+    "offer_price": 67.5,
+    "offer_currency": "USD",
+    "offer_url": "https://feverup.com/m/335256",
+    "aggregate_rating_value": 4.41,
+    "aggregate_rating_count": 17,
+    "og_image": "https://applications-media.feverup.com/image/upload/f_auto,w_720,h_720/fever2/plan/photo/04678666-0696-11f0-9a3b-1a982b82eb77",
+    "detail_url": "https://feverup.com/m/335256",
+    "scraped_at": "2026-12-08T08:21:08.712Z"
+}
+```
+
+## Tips for best results
+
+- Use a category URL that opens in a browser, in the form `/language/city/category`.
+- Keep `collectDetails` off for large lists when you only need titles, dates and prices.
+- Raise `results_wanted` and `max_pages` together when a category has many events.
+- Enable Apify Proxy for frequent or large runs.
+- Re-run on a schedule to track new events and price changes.
 
 ## Integrations
 
-- **Google Sheets** - Analyze events in shared dashboards.
-- **Airtable** - Build searchable event databases.
-- **Looker Studio / Power BI** - Create trend and pricing reports.
-- **Make / Zapier** - Trigger automations after each run.
-- **Webhooks** - Send fresh data to your own systems.
+- Google Sheets for shared event trackers.
+- Airtable for searchable event databases.
+- Looker Studio and Power BI for pricing and rating reports.
+- Make and Zapier to trigger workflows after each run.
+- Webhooks to send fresh data to your own systems.
 
-## Frequently Asked Questions
+## FAQ
 
-### Can I scrape multiple categories in one run?
-This actor accepts one category URL per run through `startUrl`.
+### Can I scrape more than one category per run?
+
+One category URL per run through `startUrl`. Start separate runs for other cities or categories.
 
 ### How many events can I collect?
-Set `results_wanted` to your target volume and adjust `max_pages` if needed.
 
-### Should I enable details?
-Set `collectDetails` to `true` when you need descriptions, location fields, and richer event metadata.
-```
+Feverup returns a limited set per category. Set `results_wanted` to your target and the actor saves what the category provides.
+
+### Do I need proxy settings?
+
+Not for small runs. Use Apify Proxy for larger or repeated runs.
+
+### Why are some detail fields empty?
+
+Detail fields are added only when `collectDetails` is enabled. A single failed detail request is skipped and the event is still saved.
+
+## Support
+
+Report issues or request a category through the actor's issue tab on Apify.
+
+## Legal notice
+
+This actor reads publicly available event data. You are responsible for how you use the collected data and for respecting Feverup's terms of service.
