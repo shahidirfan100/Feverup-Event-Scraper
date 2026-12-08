@@ -225,13 +225,7 @@ async function collectCandidates({ client, parsed, cityCode, wpfId, resultsWante
 
 async function main() {
     const input = (await Actor.getInput()) || {};
-    const {
-        startUrl,
-        results_wanted: resultsWantedRaw = 20,
-        max_pages: maxPagesRaw = 10,
-        collectDetails = true,
-        proxyConfiguration,
-    } = input;
+    const { startUrl, results_wanted: resultsWantedRaw = 20, max_pages: maxPagesRaw = 10, proxyConfiguration } = input;
 
     const resultsWanted = toPositiveInt(resultsWantedRaw, 20);
     const maxPages = toPositiveInt(maxPagesRaw, 10);
@@ -281,19 +275,17 @@ async function main() {
         if (listings.length >= resultsWanted) break;
     }
 
-    const details = collectDetails
-        ? await mapLimit(listings, DETAIL_CONCURRENCY, async (listing) => {
-              try {
-                  const detail = await requestJson(client, `${API_BASE_URL}/4.4/plans/${listing.id}/`, {
-                      params: { source: 'fever' },
-                  });
-                  return detailToOutput(detail, listing.url);
-              } catch (err) {
-                  log.warning(`Detail fetch failed for ${listing.id}: ${err.message}`);
-                  return {};
-              }
-          })
-        : listings.map(() => ({}));
+    const details = await mapLimit(listings, DETAIL_CONCURRENCY, async (listing) => {
+        try {
+            const detail = await requestJson(client, `${API_BASE_URL}/4.4/plans/${listing.id}/`, {
+                params: { source: 'fever' },
+            });
+            return detailToOutput(detail, listing.url);
+        } catch (err) {
+            log.warning(`Detail fetch failed for ${listing.id}: ${err.message}`);
+            return {};
+        }
+    });
 
     const items = listings.map((listing, i) => ({
         ...listing,

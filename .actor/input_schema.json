@@ -12,13 +12,6 @@
             "prefill": "https://feverup.com/en/new-york/theater-comedy-shows",
             "default": "https://feverup.com/en/new-york/theater-comedy-shows"
         },
-        "collectDetails": {
-            "title": "Collect event details",
-            "type": "boolean",
-            "description": "If enabled, enriches each event with additional details.",
-            "editor": "checkbox",
-            "default": true
-        },
         "results_wanted": {
             "title": "Maximum number of events",
             "type": "integer",

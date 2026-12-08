@@ -52,7 +52,7 @@ Collects event listings from any Feverup category page and turns them into a cle
 | `detail_url`                 | String  | Event detail URL.                                 |
 | `scraped_at`                 | String  | ISO timestamp when the item was collected.        |
 
-Detail fields are present only when `collectDetails` is enabled.
+Detail fields are included for every event.
 
 ## How to use Feverup Event Scraper
 
@@ -61,7 +61,6 @@ Detail fields are present only when `collectDetails` is enabled.
 | `startUrl`           | String  | No       | `https://feverup.com/en/new-york/theater-comedy-shows` | Feverup category URL in the form `/language/city/category`. |
 | `results_wanted`     | Integer | No       | `20`                                                   | Maximum number of events to save.                           |
 | `max_pages`          | Integer | No       | `10`                                                   | Maximum number of result pages to scan.                     |
-| `collectDetails`     | Boolean | No       | `true`                                                 | Add description, address and coordinates for each event.    |
 | `proxyConfiguration` | Object  | No       | Apify Proxy                                            | Proxy settings used for the run.                            |
 
 ### Collect the default category
@@ -73,24 +72,22 @@ Detail fields are present only when `collectDetails` is enabled.
 }
 ```
 
-### Get a fast list without detail enrichment
+### Limit results for a quick run
 
 ```json
 {
     "startUrl": "https://feverup.com/en/new-york/theater-comedy-shows",
-    "results_wanted": 50,
-    "collectDetails": false
+    "results_wanted": 50
 }
 ```
 
-### Collect a larger set with full details
+### Collect a larger set
 
 ```json
 {
     "startUrl": "https://feverup.com/en/london/concerts-festivals",
     "results_wanted": 120,
     "max_pages": 10,
-    "collectDetails": true,
     "proxyConfiguration": {
         "useApifyProxy": true,
         "apifyProxyGroups": ["RESIDENTIAL"]
@@ -103,8 +100,7 @@ Detail fields are present only when `collectDetails` is enabled.
 ```json
 {
     "startUrl": "https://feverup.com/es/madrid/teatro-comedia-espectaculos",
-    "results_wanted": 40,
-    "collectDetails": true
+    "results_wanted": 40
 }
 ```
 
@@ -155,7 +151,6 @@ Detail fields are present only when `collectDetails` is enabled.
 ## Tips for best results
 
 - Use a category URL that opens in a browser, in the form `/language/city/category`.
-- Keep `collectDetails` off for large lists when you only need titles, dates and prices.
 - Raise `results_wanted` and `max_pages` together when a category has many events.
 - Enable Apify Proxy for frequent or large runs.
 - Re-run on a schedule to track new events and price changes.
@@ -184,7 +179,7 @@ Not for small runs. Use Apify Proxy for larger or repeated runs.
 
 ### Why are some detail fields empty?
 
-Detail fields are added only when `collectDetails` is enabled. A single failed detail request is skipped and the event is still saved.
+A single failed detail request is skipped and the event is still saved. Retry the run to fill it.
 
 ## Support
 
